@@ -10,7 +10,7 @@ import { RecurrenceRule, UrgencyLevel, URGENCY_CONFIG } from '../types';
 const AddReminderScreen = () => {
     const [title, setTitle] = useState('');
     const [notes, setNotes] = useState('');
-    const [date, setDate] = useState(new Date(Date.now() + 3600 * 1000));
+    const [date, setDate] = useState(new Date(Date.now() + 60 * 1000)); // Default: 1 min from now
     const [showPicker, setShowPicker] = useState(false);
     const [mode, setMode] = useState<'date' | 'time'>('date');
     const [recurrence, setRecurrence] = useState<RecurrenceRule | undefined>(undefined);

@@ -6,7 +6,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/AppNavigator';
-import { groupActiveReminders, groupCompletedReminders, ReminderSection, isOverdue, getTimeUntilString } from '../utils/reminderHelpers';
+import { groupActiveReminders, groupCompletedReminders, ReminderSection, isOverdueForSection, getTimeUntilString } from '../utils/reminderHelpers';
 import { URGENCY_CONFIG } from '../types';
 
 const SCREEN_WIDTH = Dimensions.get('window').width;
@@ -19,29 +19,17 @@ const HomeScreen = () => {
     const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
     const insets = useSafeAreaInsets();
     const [activeTab, setActiveTab] = useState<TabType>('active');
-    const [currentOverdueIndex, setCurrentOverdueIndex] = useState(0);
 
-    // Separate overdue reminders for the floating card
-    const overdueReminders = useMemo(() => {
-        return reminders.filter(r => !r.isCompleted && isOverdue(r.dueDate.toDate()));
-    }, [reminders]);
-
-    // Group reminders (excluding overdue from active sections)
+    // Group reminders into sections (all active sections including overdue)
     const sections = useMemo((): ReminderSection[] => {
         if (activeTab === 'active') {
-            const sectionsWithOverdue = groupActiveReminders(reminders);
-            return sectionsWithOverdue.filter(s => s.title !== 'Overdue');
+            return groupActiveReminders(reminders);
         }
         return groupCompletedReminders(reminders);
     }, [reminders, activeTab]);
 
     const activeCount = reminders.filter(r => !r.isCompleted).length;
     const completedCount = reminders.filter(r => r.isCompleted).length;
-
-    const onOverdueScroll = (event: any) => {
-        const index = Math.round(event.nativeEvent.contentOffset.x / OVERDUE_CARD_WIDTH);
-        setCurrentOverdueIndex(index);
-    };
 
     if (loading) {
         return (
@@ -116,10 +104,7 @@ const HomeScreen = () => {
                 )}
                 stickySectionHeadersEnabled={false}
                 showsVerticalScrollIndicator={false}
-                contentContainerStyle={[
-                    styles.listContent,
-                    overdueReminders.length > 0 && { paddingBottom: 160 }
-                ]}
+                contentContainerStyle={styles.listContent}
                 ListEmptyComponent={
                     <View style={styles.emptyContainer}>
                         <Text style={styles.emptyEmoji}>
@@ -133,60 +118,6 @@ const HomeScreen = () => {
                     </View>
                 }
             />
-
-            {/* Floating Overdue Cards - Paginated */}
-            {overdueReminders.length > 0 && activeTab === 'active' && (
-                <View style={[styles.overdueWrapper, { bottom: 16 + insets.bottom }]}>
-                    <FlatList
-                        data={overdueReminders}
-                        horizontal
-                        pagingEnabled
-                        showsHorizontalScrollIndicator={false}
-                        onScroll={onOverdueScroll}
-                        scrollEventThrottle={16}
-                        snapToInterval={OVERDUE_CARD_WIDTH + 12}
-                        decelerationRate="fast"
-                        keyExtractor={(item) => item.id}
-                        contentContainerStyle={{ paddingRight: 12 }}
-                        renderItem={({ item }) => {
-                            const urgencyConfig = URGENCY_CONFIG[item.urgency || 'normal'];
-                            return (
-                                <TouchableOpacity
-                                    style={[styles.overdueCard, { width: OVERDUE_CARD_WIDTH }]}
-                                    onPress={() => toggleComplete(item.id, true)}
-                                    onLongPress={() => deleteReminder(item.id)}
-                                    activeOpacity={0.8}
-                                >
-                                    <View style={styles.overdueCardRow}>
-                                        <View style={[styles.overdueDot, { backgroundColor: urgencyConfig.color }]} />
-                                        <Text style={styles.overdueCardTitle} numberOfLines={1}>
-                                            {item.title}
-                                        </Text>
-                                        {item.recurrence && <Text style={styles.recurrenceIcon}>↻</Text>}
-                                    </View>
-                                    <Text style={styles.overdueCardStatus}>
-                                        {getTimeUntilString(item.dueDate.toDate())}
-                                    </Text>
-                                </TouchableOpacity>
-                            );
-                        }}
-                    />
-                    {/* Dot Pagination */}
-                    {overdueReminders.length > 1 && (
-                        <View style={styles.dotContainer}>
-                            {overdueReminders.map((_, index) => (
-                                <View
-                                    key={index}
-                                    style={[
-                                        styles.dot,
-                                        currentOverdueIndex === index && styles.dotActive
-                                    ]}
-                                />
-                            ))}
-                        </View>
-                    )}
-                </View>
-            )}
 
             {/* FAB */}
             <TouchableOpacity

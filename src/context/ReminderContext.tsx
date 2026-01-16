@@ -15,6 +15,7 @@ interface ReminderContextType {
     updateReminder: (id: string, updates: any) => Promise<void>;
     deleteReminder: (id: string) => Promise<void>;
     toggleComplete: (id: string, isCompleted: boolean) => Promise<void>;
+    snoozeReminder: (id: string, minutes: number) => Promise<void>;
 }
 
 const ReminderContext = createContext<ReminderContextType | undefined>(undefined);
@@ -70,7 +71,12 @@ export const ReminderProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     useEffect(() => {
         const subscription = Notifications.addNotificationResponseReceivedListener(async (response) => {
             const actionId = response.actionIdentifier;
-            const data = response.notification.request.content.data as { reminderId?: string; userId?: string };
+            const data = response.notification.request.content.data as {
+                reminderId?: string;
+                userId?: string;
+                isUrgentAlarm?: boolean;
+                isCountdown?: boolean;
+            };
             const reminderId = data?.reminderId;
 
             if (!reminderId) {
@@ -84,8 +90,8 @@ export const ReminderProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 return;
             }
 
-            // Dismiss the notification after any action
-            await NotificationService.cancelReminder(reminderId);
+            // Always dismiss the notification first
+            await NotificationService.dismissAllForReminder(reminderId);
             console.log('[Notification] Dismissed notification for:', reminderId);
 
             if (actionId === NotificationActions.COMPLETE) {
@@ -114,15 +120,30 @@ export const ReminderProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                         snoozeCount: currentSnoozeCount + 1,
                     });
 
-                    // Send confirmation notification
-                    await Notifications.scheduleNotificationAsync({
-                        content: {
-                            title: '😴 Snoozed',
-                            body: `"${reminderTitle}" will remind you in ${snoozeDuration} min`,
-                            sound: false, // Silent confirmation
-                        },
-                        trigger: null, // Immediate
+                    // Show countdown notification
+                    await NotificationService.scheduleCountdownNotification(reminderId, reminderTitle, snoozeDate);
+                }
+            } else if (actionId === NotificationActions.SNOOZE_CUSTOM) {
+                // Custom snooze - snooze for 5 minutes by default
+                const doc = await firestore().collection('users').doc(currentUser.uid).collection('reminders').doc(reminderId).get();
+                if (doc.exists()) {
+                    const rData = doc.data();
+                    const reminderTitle = rData?.title || 'Reminder';
+                    const currentSnoozeCount = rData?.snoozeCount || 0;
+                    const snoozeDuration = 5; // Default 5 minutes for Edit action
+
+                    const snoozeDate = new Date();
+                    snoozeDate.setMinutes(snoozeDate.getMinutes() + snoozeDuration);
+
+                    console.log(`[Notification] Custom snooze for ${snoozeDuration} min (Edit button)`);
+
+                    await ReminderService.updateReminder(currentUser.uid, reminderId, {
+                        snoozedUntil: firestore.Timestamp.fromDate(snoozeDate),
+                        snoozeCount: currentSnoozeCount + 1,
                     });
+
+                    // Show countdown notification
+                    await NotificationService.scheduleCountdownNotification(reminderId, reminderTitle, snoozeDate);
                 }
             }
         });
@@ -168,12 +189,39 @@ export const ReminderProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         if (!user) return;
         const reminder = reminders.find(r => r.id === id);
         if (reminder) {
+            // Dismiss any notifications for this reminder when completing
+            if (isCompleted) {
+                await NotificationService.dismissAllForReminder(id);
+            }
             await handleCompletion(user.uid, reminder, isCompleted);
         }
     };
 
+    const snoozeReminder = async (id: string, minutes: number) => {
+        if (!user) return;
+        const reminder = reminders.find(r => r.id === id);
+        if (!reminder) return;
+
+        // Dismiss current notifications
+        await NotificationService.dismissAllForReminder(id);
+
+        const snoozeDate = new Date();
+        snoozeDate.setMinutes(snoozeDate.getMinutes() + minutes);
+
+        const currentSnoozeCount = reminder.snoozeCount || 0;
+
+        await ReminderService.updateReminder(user.uid, id, {
+            snoozedUntil: firestore.Timestamp.fromDate(snoozeDate),
+            snoozeCount: currentSnoozeCount + 1,
+        });
+
+        // Show countdown notification
+        await NotificationService.scheduleCountdownNotification(id, reminder.title, snoozeDate);
+        console.log(`[Reminder] Snoozed "${reminder.title}" for ${minutes} min`);
+    };
+
     return (
-        <ReminderContext.Provider value={{ reminders, loading, user, addReminder, updateReminder, deleteReminder, toggleComplete }}>
+        <ReminderContext.Provider value={{ reminders, loading, user, addReminder, updateReminder, deleteReminder, toggleComplete, snoozeReminder }}>
             {children}
         </ReminderContext.Provider>
     );

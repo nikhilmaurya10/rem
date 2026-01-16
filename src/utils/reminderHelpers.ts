@@ -13,10 +13,14 @@ export const getTimeUntilString = (dueDate: Date, now: Date = new Date()): strin
         const absHours = Math.abs(diffHours);
         const absDays = Math.abs(diffDays);
 
+        if (absMins === 0) return 'Due now';
         if (absMins < 60) return `Overdue by ${absMins} min`;
         if (absHours < 24) return `Overdue by ${absHours} hour${absHours > 1 ? 's' : ''}`;
         return `Overdue by ${absDays} day${absDays > 1 ? 's' : ''}`;
     }
+
+    // Due now (within 1 min)
+    if (diffMins === 0) return 'Due now';
 
     // Future
     if (diffMins < 60) return `Due in ${diffMins} min`;
@@ -34,9 +38,15 @@ export const isToday = (date: Date): boolean => {
     return date.toDateString() === today.toDateString();
 };
 
-// Check if date is overdue
+// Check if date is overdue (any amount)
 export const isOverdue = (date: Date): boolean => {
     return date.getTime() < Date.now();
+};
+
+// Check if date is overdue by more than threshold (for overdue section - 5 min)
+export const isOverdueForSection = (date: Date, thresholdMinutes: number = 5): boolean => {
+    const diffMs = Date.now() - date.getTime();
+    return diffMs > thresholdMinutes * 60 * 1000;
 };
 
 // Section type for grouping
@@ -48,35 +58,34 @@ export type ReminderSection = {
 
 // Group reminders into sections for Active tab
 export const groupActiveReminders = (reminders: Reminder[]): ReminderSection[] => {
-    const now = new Date();
     const sections: ReminderSection[] = [];
 
     // Filter only active (non-completed) reminders
     const active = reminders.filter(r => !r.isCompleted);
 
-    // Overdue (any urgency)
-    const overdue = active.filter(r => isOverdue(r.dueDate.toDate()));
+    // Overdue (5+ min overdue only - less than 5 min stays in original section)
+    const overdue = active.filter(r => isOverdueForSection(r.dueDate.toDate(), 5));
     if (overdue.length > 0) {
         sections.push({ title: 'Overdue', color: '#FF3B30', data: overdue });
     }
 
-    // Non-overdue reminders
-    const notOverdue = active.filter(r => !isOverdue(r.dueDate.toDate()));
+    // Not significantly overdue (less than 5 min overdue OR not overdue at all)
+    const notSignificantlyOverdue = active.filter(r => !isOverdueForSection(r.dueDate.toDate(), 5));
 
-    // Urgent (non-overdue)
-    const urgent = notOverdue.filter(r => r.urgency === 'urgent');
+    // Urgent (includes slightly overdue urgent items)
+    const urgent = notSignificantlyOverdue.filter(r => r.urgency === 'urgent');
     if (urgent.length > 0) {
         sections.push({ title: 'Urgent', color: '#FF3B30', data: urgent });
     }
 
-    // Important (non-overdue)
-    const important = notOverdue.filter(r => r.urgency === 'important');
+    // Important (includes slightly overdue important items)
+    const important = notSignificantlyOverdue.filter(r => r.urgency === 'important');
     if (important.length > 0) {
         sections.push({ title: 'Important', color: '#FF9500', data: important });
     }
 
-    // Today (normal urgency or undefined)
-    const today = notOverdue.filter(r =>
+    // Today (normal urgency or undefined, includes slightly overdue)
+    const today = notSignificantlyOverdue.filter(r =>
         isToday(r.dueDate.toDate()) &&
         (r.urgency === 'normal' || !r.urgency)
     );
@@ -84,10 +93,10 @@ export const groupActiveReminders = (reminders: Reminder[]): ReminderSection[] =
         sections.push({ title: 'Today', color: '#007AFF', data: today });
     }
 
-    // Upcoming (normal urgency, not today)
-    const upcoming = notOverdue.filter(r => {
+    // Upcoming (normal urgency, not today, not overdue)
+    const upcoming = notSignificantlyOverdue.filter(r => {
         const due = r.dueDate.toDate();
-        return !isToday(due) && (r.urgency === 'normal' || !r.urgency);
+        return !isToday(due) && !isOverdue(due) && (r.urgency === 'normal' || !r.urgency);
     });
     if (upcoming.length > 0) {
         sections.push({ title: 'Upcoming', color: '#8E8E93', data: upcoming });
