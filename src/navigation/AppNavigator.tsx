@@ -1,95 +1,130 @@
-import React, { useState, useEffect } from 'react';
-import { NavigationContainer } from '@react-navigation/native';
+import React, { useState, useEffect, useRef } from 'react';
+import { NavigationContainer, NavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import HomeScreen from '../screens/HomeScreen';
 import AddReminderScreen from '../screens/AddReminderScreen';
 import AuthScreen from '../screens/AuthScreen';
-import SplashScreen from '../screens/SplashScreen';
 import OnboardingScreen from '../screens/OnboardingScreen';
 import { useReminders } from '../context/ReminderContext';
 import { StorageService } from '../services/storage';
+import { ActivityIndicator, View, StyleSheet } from 'react-native';
 
 export type RootStackParamList = {
     Home: undefined;
     AddReminder: undefined;
     Auth: undefined;
+    Onboarding: undefined;
 };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
-type AppState = 'splash' | 'onboarding' | 'auth' | 'main';
-
 export default function AppNavigator() {
     const { user } = useReminders();
-    const [appState, setAppState] = useState<AppState>('splash');
-    const [checkingOnboarding, setCheckingOnboarding] = useState(true);
-    const [hasSeenOnboarding, setHasSeenOnboarding] = useState(false);
+    const [hasSeenOnboarding, setHasSeenOnboarding] = useState<boolean | null>(null);
+    const previousUserRef = useRef(user);
+    const navigationRef = useRef<NavigationContainerRef<RootStackParamList>>(null);
+    const [isReady, setIsReady] = useState(false);
 
     // Check onboarding status on mount
     useEffect(() => {
-        const checkOnboarding = async () => {
+        const init = async () => {
             const seen = await StorageService.hasSeenOnboarding();
             setHasSeenOnboarding(seen);
-            setCheckingOnboarding(false);
+            setIsReady(true);
         };
-        checkOnboarding();
+        init();
     }, []);
 
-    // Handle splash completion
-    const handleSplashFinish = () => {
-        if (user) {
-            setAppState('main');
-        } else if (hasSeenOnboarding) {
-            setAppState('auth');
-        } else {
-            setAppState('onboarding');
+    // Navigate when auth state changes
+    useEffect(() => {
+        if (!isReady || !navigationRef.current) return;
+
+        const wasLoggedIn = previousUserRef.current !== null;
+        const isLoggedIn = user !== null;
+
+        if (!wasLoggedIn && isLoggedIn) {
+            // User just signed in - go to Home
+            navigationRef.current.reset({
+                index: 0,
+                routes: [{ name: 'Home' }],
+            });
+        } else if (wasLoggedIn && !isLoggedIn) {
+            // User just signed out - go to Auth
+            navigationRef.current.reset({
+                index: 0,
+                routes: [{ name: 'Auth' }],
+            });
+        }
+
+        previousUserRef.current = user;
+    }, [user, isReady]);
+
+    // Handle onboarding completion
+    const handleOnboardingFinish = async () => {
+        await StorageService.setHasSeenOnboarding(true);
+        setHasSeenOnboarding(true);
+        if (navigationRef.current) {
+            navigationRef.current.reset({
+                index: 0,
+                routes: [{ name: 'Auth' }],
+            });
         }
     };
 
-    // Handle onboarding completion
-    const handleOnboardingFinish = () => {
-        setAppState('auth');
-    };
-
-    // Show splash during initial load
-    if (appState === 'splash' || checkingOnboarding) {
-        return <SplashScreen onFinish={handleSplashFinish} />;
-    }
-
-    // Show onboarding (only once)
-    if (appState === 'onboarding' && !hasSeenOnboarding) {
-        return <OnboardingScreen onFinish={handleOnboardingFinish} />;
-    }
-
-    // Show auth if not authenticated
-    if (!user) {
+    // Show loading while checking onboarding
+    if (!isReady || hasSeenOnboarding === null) {
         return (
-            <NavigationContainer>
-                <Stack.Navigator
-                    screenOptions={{
-                        headerShown: false,
-                        contentStyle: { backgroundColor: '#000000' },
-                    }}
-                >
-                    <Stack.Screen name="Auth" component={AuthScreen} />
-                </Stack.Navigator>
-            </NavigationContainer>
+            <View style={styles.loadingContainer}>
+                <ActivityIndicator size="large" color="#0A84FF" />
+            </View>
         );
     }
 
-    // Main app (authenticated)
+    // Determine initial route
+    const getInitialRoute = (): keyof RootStackParamList => {
+        if (!hasSeenOnboarding) return 'Onboarding';
+        if (!user) return 'Auth';
+        return 'Home';
+    };
+
     return (
-        <NavigationContainer>
+        <NavigationContainer ref={navigationRef}>
             <Stack.Navigator
+                initialRouteName={getInitialRoute()}
                 screenOptions={{
                     headerShown: false,
                     contentStyle: { backgroundColor: '#000000' },
                 }}
             >
+                {/* Onboarding */}
+                <Stack.Screen name="Onboarding">
+                    {() => <OnboardingScreen onFinish={handleOnboardingFinish} />}
+                </Stack.Screen>
+
+                {/* Auth screen */}
+                <Stack.Screen
+                    name="Auth"
+                    component={AuthScreen}
+                    options={{ gestureEnabled: false }}
+                />
+
+                {/* Main screens */}
                 <Stack.Screen name="Home" component={HomeScreen} />
-                <Stack.Screen name="AddReminder" component={AddReminderScreen} options={{ presentation: 'modal' }} />
-                <Stack.Screen name="Auth" component={AuthScreen} options={{ presentation: 'modal' }} />
+                <Stack.Screen
+                    name="AddReminder"
+                    component={AddReminderScreen}
+                    options={{ presentation: 'modal' }}
+                />
             </Stack.Navigator>
         </NavigationContainer>
     );
 }
+
+const styles = StyleSheet.create({
+    loadingContainer: {
+        flex: 1,
+        justifyContent: 'center',
+        alignItems: 'center',
+        backgroundColor: '#000000',
+    },
+});

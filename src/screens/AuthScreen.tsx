@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, KeyboardAvoidingView, Platform, ActivityIndicator, ActionSheetIOS, ScrollView } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, KeyboardAvoidingView, Platform, ActivityIndicator, ScrollView, Modal } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useNavigationState } from '@react-navigation/native';
 import { signInWithEmail, signUpWithEmail, signOut, getCurrentUser, sendPasswordResetEmail, changePassword, signOutAllDevices } from '../services/firebase';
 
 type AuthMode = 'signin' | 'signup' | 'profile' | 'forgot' | 'changePassword';
@@ -14,6 +14,7 @@ const getInitialMode = (): AuthMode => {
 
 const AuthScreen = () => {
     const navigation = useNavigation();
+    const canGoBack = useNavigationState(state => state.routes.length > 1);
     const [mode, setMode] = useState<AuthMode>(getInitialMode);
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
@@ -21,8 +22,17 @@ const AuthScreen = () => {
     const [currentPassword, setCurrentPassword] = useState('');
     const [newPassword, setNewPassword] = useState('');
     const [loading, setLoading] = useState(false);
+    const [showSignOutModal, setShowSignOutModal] = useState(false);
 
     const currentUser = getCurrentUser();
+
+    const resetForm = () => {
+        setEmail('');
+        setPassword('');
+        setConfirmPassword('');
+        setCurrentPassword('');
+        setNewPassword('');
+    };
 
     const validate = () => {
         if (mode === 'forgot') {
@@ -71,23 +81,18 @@ const AuthScreen = () => {
         try {
             if (mode === 'signin') {
                 await signInWithEmail(email.trim(), password);
-                navigation.goBack();
             } else if (mode === 'signup') {
                 await signUpWithEmail(email.trim(), password);
-                navigation.goBack();
             } else if (mode === 'forgot') {
                 await sendPasswordResetEmail(email.trim());
                 Alert.alert('Email Sent', 'Check your inbox for password reset instructions', [
-                    { text: 'OK', onPress: () => setMode('signin') }
+                    { text: 'OK', onPress: () => { resetForm(); setMode('signin'); } }
                 ]);
             } else if (mode === 'changePassword') {
                 await changePassword(currentPassword, newPassword);
                 Alert.alert('Success', 'Your password has been changed', [
-                    { text: 'OK', onPress: () => setMode('profile') }
+                    { text: 'OK', onPress: () => { resetForm(); setMode('profile'); } }
                 ]);
-                setCurrentPassword('');
-                setNewPassword('');
-                setConfirmPassword('');
             }
         } catch (error: any) {
             Alert.alert('Error', error.message || 'Something went wrong');
@@ -96,42 +101,10 @@ const AuthScreen = () => {
         }
     };
 
-    const handleSignOut = () => {
-        if (Platform.OS === 'ios') {
-            ActionSheetIOS.showActionSheetWithOptions(
-                {
-                    options: ['Cancel', 'Sign Out', 'Sign Out All Devices'],
-                    destructiveButtonIndex: 2,
-                    cancelButtonIndex: 0,
-                    title: 'Sign Out',
-                    message: 'Choose how you want to sign out',
-                },
-                async (buttonIndex) => {
-                    if (buttonIndex === 1) {
-                        await performSignOut();
-                    } else if (buttonIndex === 2) {
-                        promptSignOutAllDevices();
-                    }
-                }
-            );
-        } else {
-            Alert.alert(
-                'Sign Out',
-                'Choose how you want to sign out',
-                [
-                    { text: 'Cancel', style: 'cancel' },
-                    { text: 'Sign Out', onPress: performSignOut },
-                    { text: 'Sign Out All Devices', style: 'destructive', onPress: promptSignOutAllDevices },
-                ]
-            );
-        }
-    };
-
     const performSignOut = async () => {
         setLoading(true);
         try {
             await signOut();
-            navigation.goBack();
         } catch (error: any) {
             Alert.alert('Error', error.message);
         } finally {
@@ -142,7 +115,7 @@ const AuthScreen = () => {
     const promptSignOutAllDevices = () => {
         Alert.prompt(
             'Sign Out All Devices',
-            'This will change your password and sign out all devices. Enter a new password:',
+            'Enter a new password to sign out all devices:',
             [
                 { text: 'Cancel', style: 'cancel' },
                 {
@@ -152,10 +125,9 @@ const AuthScreen = () => {
                             Alert.alert('Error', 'Password must be at least 6 characters');
                             return;
                         }
-                        // Ask for current password
                         Alert.prompt(
                             'Confirm Current Password',
-                            'Enter your current password to continue:',
+                            'Enter your current password:',
                             [
                                 { text: 'Cancel', style: 'cancel' },
                                 {
@@ -166,7 +138,6 @@ const AuthScreen = () => {
                                         setLoading(true);
                                         try {
                                             await signOutAllDevices(currentPwd, newPwd);
-                                            navigation.goBack();
                                         } catch (error: any) {
                                             Alert.alert('Error', error.message);
                                         } finally {
@@ -184,50 +155,68 @@ const AuthScreen = () => {
         );
     };
 
+    // Get content based on mode
+    const getContent = () => {
+        switch (mode) {
+            case 'signin':
+                return { title: 'Welcome Back', subtitle: 'Sign in to access your reminders', button: 'Sign In' };
+            case 'signup':
+                return { title: 'Create Account', subtitle: 'Get started with Rem', button: 'Create Account' };
+            case 'forgot':
+                return { title: 'Reset Password', subtitle: 'Enter your email to receive reset instructions', button: 'Send Reset Email' };
+            case 'changePassword':
+                return { title: 'Change Password', subtitle: 'Enter your current and new password', button: 'Update Password' };
+            default:
+                return { title: 'Sign In', subtitle: '', button: 'Sign In' };
+        }
+    };
+
     // Profile View
     if (mode === 'profile' && currentUser?.email) {
         return (
             <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-                <View style={styles.header}>
-                    <TouchableOpacity onPress={() => navigation.goBack()} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-                        <Text style={styles.closeButton}>✕</Text>
-                    </TouchableOpacity>
-                </View>
-
-                <ScrollView style={styles.profileScroll} contentContainerStyle={styles.profileContainer}>
-                    <View style={styles.avatar}>
-                        <Text style={styles.avatarText}>
-                            {currentUser.email.charAt(0).toUpperCase()}
-                        </Text>
-                    </View>
-
-                    <Text style={styles.profileEmail}>{currentUser.email}</Text>
-                    <Text style={styles.profileSubtitle}>✓ Your reminders are synced</Text>
-
-                    <View style={styles.infoCard}>
-                        <View style={styles.infoRow}>
-                            <Text style={styles.infoLabel}>Account Type</Text>
-                            <Text style={styles.infoValue}>Email</Text>
+                <ScrollView
+                    style={styles.scrollView}
+                    contentContainerStyle={styles.scrollContent}
+                    keyboardShouldPersistTaps="handled"
+                >
+                    {canGoBack && (
+                        <View style={styles.header}>
+                            <TouchableOpacity onPress={() => navigation.goBack()} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                                <Text style={styles.closeButton}>✕</Text>
+                            </TouchableOpacity>
                         </View>
-                        <View style={styles.separator} />
-                        <View style={styles.infoRow}>
-                            <Text style={styles.infoLabel}>User ID</Text>
-                            <Text style={styles.infoValueSmall} numberOfLines={1}>
-                                {currentUser.uid.slice(0, 12)}...
+                    )}
+
+                    <View style={styles.profileHeader}>
+                        <View style={styles.avatar}>
+                            <Text style={styles.avatarText}>
+                                {currentUser.email.charAt(0).toUpperCase()}
                             </Text>
                         </View>
+                        <Text style={styles.profileEmail}>{currentUser.email}</Text>
+                        <Text style={styles.profileSubtitle}>✓ Your reminders are synced</Text>
                     </View>
 
-                    <TouchableOpacity
-                        style={styles.optionButton}
-                        onPress={() => setMode('changePassword')}
-                    >
+                    <View style={styles.card}>
+                        <View style={styles.cardRow}>
+                            <Text style={styles.cardLabel}>Account Type</Text>
+                            <Text style={styles.cardValue}>Email</Text>
+                        </View>
+                        <View style={styles.cardDivider} />
+                        <View style={styles.cardRow}>
+                            <Text style={styles.cardLabel}>User ID</Text>
+                            <Text style={styles.cardValueSmall}>{currentUser.uid.slice(0, 12)}...</Text>
+                        </View>
+                    </View>
+
+                    <TouchableOpacity style={styles.optionButton} onPress={() => setMode('changePassword')}>
                         <Text style={styles.optionButtonText}>Change Password</Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity
                         style={styles.signOutButton}
-                        onPress={handleSignOut}
+                        onPress={() => setShowSignOutModal(true)}
                         disabled={loading}
                     >
                         {loading ? (
@@ -237,232 +226,197 @@ const AuthScreen = () => {
                         )}
                     </TouchableOpacity>
                 </ScrollView>
+
+                {/* Sign Out Modal */}
+                <Modal
+                    visible={showSignOutModal}
+                    transparent
+                    animationType="fade"
+                    onRequestClose={() => setShowSignOutModal(false)}
+                >
+                    <View style={styles.modalOverlay}>
+                        <View style={styles.modalContainer}>
+                            <Text style={styles.modalTitle}>Sign Out</Text>
+                            <Text style={styles.modalMessage}>Choose how you want to sign out</Text>
+
+                            <TouchableOpacity
+                                style={styles.modalOption}
+                                onPress={() => { setShowSignOutModal(false); performSignOut(); }}
+                            >
+                                <Text style={styles.modalOptionText}>Sign Out</Text>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                                style={styles.modalOption}
+                                onPress={() => { setShowSignOutModal(false); promptSignOutAllDevices(); }}
+                            >
+                                <Text style={styles.modalOptionDestructive}>Sign Out All Devices</Text>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                                style={[styles.modalOption, styles.modalCancel]}
+                                onPress={() => setShowSignOutModal(false)}
+                            >
+                                <Text style={styles.modalCancelText}>Cancel</Text>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </Modal>
             </SafeAreaView>
         );
     }
 
-    // Change Password View
-    if (mode === 'changePassword') {
-        return (
-            <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-                <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.keyboardView}>
-                    <View style={styles.header}>
-                        <TouchableOpacity onPress={() => setMode('profile')} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-                            <Text style={styles.backButton}>← Back</Text>
-                        </TouchableOpacity>
-                    </View>
+    const content = getContent();
+    const showBackButton = mode === 'forgot' || mode === 'changePassword';
 
-                    <View style={styles.titleContainer}>
-                        <Text style={styles.title}>Change Password</Text>
-                        <Text style={styles.subtitle}>Enter your current and new password</Text>
-                    </View>
-
-                    <View style={styles.form}>
-                        <View style={styles.inputContainer}>
-                            <Text style={styles.inputLabel}>Current Password</Text>
-                            <TextInput
-                                style={styles.input}
-                                placeholder="••••••••"
-                                placeholderTextColor="#6C6C70"
-                                value={currentPassword}
-                                onChangeText={setCurrentPassword}
-                                secureTextEntry
-                            />
-                        </View>
-
-                        <View style={styles.inputContainer}>
-                            <Text style={styles.inputLabel}>New Password</Text>
-                            <TextInput
-                                style={styles.input}
-                                placeholder="••••••••"
-                                placeholderTextColor="#6C6C70"
-                                value={newPassword}
-                                onChangeText={setNewPassword}
-                                secureTextEntry
-                            />
-                        </View>
-
-                        <View style={styles.inputContainer}>
-                            <Text style={styles.inputLabel}>Confirm New Password</Text>
-                            <TextInput
-                                style={styles.input}
-                                placeholder="••••••••"
-                                placeholderTextColor="#6C6C70"
-                                value={confirmPassword}
-                                onChangeText={setConfirmPassword}
-                                secureTextEntry
-                            />
-                        </View>
-
-                        <TouchableOpacity
-                            style={[styles.submitButton, loading && styles.submitButtonDisabled]}
-                            onPress={handleSubmit}
-                            disabled={loading}
-                        >
-                            {loading ? (
-                                <ActivityIndicator color="#FFFFFF" />
-                            ) : (
-                                <Text style={styles.submitButtonText}>Change Password</Text>
-                            )}
-                        </TouchableOpacity>
-                    </View>
-                </KeyboardAvoidingView>
-            </SafeAreaView>
-        );
-    }
-
-    // Forgot Password View
-    if (mode === 'forgot') {
-        return (
-            <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-                <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.keyboardView}>
-                    <View style={styles.header}>
-                        <TouchableOpacity onPress={() => setMode('signin')} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-                            <Text style={styles.backButton}>← Back</Text>
-                        </TouchableOpacity>
-                    </View>
-
-                    <View style={styles.titleContainer}>
-                        <Text style={styles.title}>Reset Password</Text>
-                        <Text style={styles.subtitle}>Enter your email to receive reset instructions</Text>
-                    </View>
-
-                    <View style={styles.form}>
-                        <View style={styles.inputContainer}>
-                            <Text style={styles.inputLabel}>Email</Text>
-                            <TextInput
-                                style={styles.input}
-                                placeholder="your@email.com"
-                                placeholderTextColor="#6C6C70"
-                                value={email}
-                                onChangeText={setEmail}
-                                keyboardType="email-address"
-                                autoCapitalize="none"
-                                autoCorrect={false}
-                            />
-                        </View>
-
-                        <TouchableOpacity
-                            style={[styles.submitButton, loading && styles.submitButtonDisabled]}
-                            onPress={handleSubmit}
-                            disabled={loading}
-                        >
-                            {loading ? (
-                                <ActivityIndicator color="#FFFFFF" />
-                            ) : (
-                                <Text style={styles.submitButtonText}>Send Reset Email</Text>
-                            )}
-                        </TouchableOpacity>
-                    </View>
-                </KeyboardAvoidingView>
-            </SafeAreaView>
-        );
-    }
-
-    // Sign In / Sign Up Views
-    const getModeText = () => {
-        switch (mode) {
-            case 'signin': return { title: 'Welcome to Rem', subtitle: 'Sign in to access your reminders', button: 'Sign In' };
-            case 'signup': return { title: 'Create Account', subtitle: 'Get started with Rem', button: 'Create Account' };
-            default: return { title: 'Sign In', subtitle: '', button: 'Sign In' };
-        }
-    };
-
-    const modeText = getModeText();
-
+    // Auth Forms (signin, signup, forgot, changePassword)
     return (
         <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
             <KeyboardAvoidingView
-                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
                 style={styles.keyboardView}
             >
-                <View style={styles.header}>
-                    <TouchableOpacity onPress={() => navigation.goBack()} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-                        <Text style={styles.closeButton}>✕</Text>
-                    </TouchableOpacity>
-                </View>
-
-                <View style={styles.titleContainer}>
-                    <Text style={styles.title}>{modeText.title}</Text>
-                    <Text style={styles.subtitle}>{modeText.subtitle}</Text>
-                </View>
-
-                <View style={styles.form}>
-                    <View style={styles.inputContainer}>
-                        <Text style={styles.inputLabel}>Email</Text>
-                        <TextInput
-                            style={styles.input}
-                            placeholder="your@email.com"
-                            placeholderTextColor="#6C6C70"
-                            value={email}
-                            onChangeText={setEmail}
-                            keyboardType="email-address"
-                            autoCapitalize="none"
-                            autoCorrect={false}
-                        />
+                <ScrollView
+                    style={styles.scrollView}
+                    contentContainerStyle={styles.scrollContent}
+                    keyboardShouldPersistTaps="handled"
+                    showsVerticalScrollIndicator={false}
+                >
+                    {/* Header */}
+                    <View style={styles.header}>
+                        {showBackButton ? (
+                            <TouchableOpacity onPress={() => setMode('signin')} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                                <Text style={styles.backButton}>← Back</Text>
+                            </TouchableOpacity>
+                        ) : canGoBack ? (
+                            <TouchableOpacity onPress={() => navigation.goBack()} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                                <Text style={styles.closeButton}>✕</Text>
+                            </TouchableOpacity>
+                        ) : null}
                     </View>
 
-                    <View style={styles.inputContainer}>
-                        <Text style={styles.inputLabel}>Password</Text>
-                        <TextInput
-                            style={styles.input}
-                            placeholder="••••••••"
-                            placeholderTextColor="#6C6C70"
-                            value={password}
-                            onChangeText={setPassword}
-                            secureTextEntry
-                        />
+                    {/* Title */}
+                    <View style={styles.titleSection}>
+                        <Text style={styles.title}>{content.title}</Text>
+                        <Text style={styles.subtitle}>{content.subtitle}</Text>
                     </View>
 
-                    {mode === 'signup' && (
-                        <View style={styles.inputContainer}>
-                            <Text style={styles.inputLabel}>Confirm Password</Text>
-                            <TextInput
-                                style={styles.input}
-                                placeholder="••••••••"
-                                placeholderTextColor="#6C6C70"
-                                value={confirmPassword}
-                                onChangeText={setConfirmPassword}
-                                secureTextEntry
-                            />
-                        </View>
-                    )}
-
-                    {mode === 'signin' && (
-                        <TouchableOpacity onPress={() => setMode('forgot')} style={styles.forgotButton}>
-                            <Text style={styles.forgotText}>Forgot Password?</Text>
-                        </TouchableOpacity>
-                    )}
-
-                    <TouchableOpacity
-                        style={[styles.submitButton, loading && styles.submitButtonDisabled]}
-                        onPress={handleSubmit}
-                        disabled={loading}
-                    >
-                        {loading ? (
-                            <ActivityIndicator color="#FFFFFF" />
-                        ) : (
-                            <Text style={styles.submitButtonText}>{modeText.button}</Text>
+                    {/* Form */}
+                    <View style={styles.form}>
+                        {/* Email field - for signin, signup, forgot */}
+                        {(mode === 'signin' || mode === 'signup' || mode === 'forgot') && (
+                            <View style={styles.inputGroup}>
+                                <Text style={styles.inputLabel}>EMAIL</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    placeholder="your@email.com"
+                                    placeholderTextColor="#6C6C70"
+                                    value={email}
+                                    onChangeText={setEmail}
+                                    keyboardType="email-address"
+                                    autoCapitalize="none"
+                                    autoCorrect={false}
+                                />
+                            </View>
                         )}
-                    </TouchableOpacity>
-                </View>
 
-                <View style={styles.toggleContainer}>
-                    {mode === 'signin' && (
-                        <TouchableOpacity onPress={() => setMode('signup')}>
-                            <Text style={styles.toggleText}>
-                                Don't have an account? <Text style={styles.toggleLink}>Create one</Text>
-                            </Text>
+                        {/* Password field - for signin, signup */}
+                        {(mode === 'signin' || mode === 'signup') && (
+                            <View style={styles.inputGroup}>
+                                <Text style={styles.inputLabel}>PASSWORD</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    placeholder="••••••••"
+                                    placeholderTextColor="#6C6C70"
+                                    value={password}
+                                    onChangeText={setPassword}
+                                    secureTextEntry
+                                />
+                            </View>
+                        )}
+
+                        {/* Current password - for changePassword */}
+                        {mode === 'changePassword' && (
+                            <View style={styles.inputGroup}>
+                                <Text style={styles.inputLabel}>CURRENT PASSWORD</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    placeholder="••••••••"
+                                    placeholderTextColor="#6C6C70"
+                                    value={currentPassword}
+                                    onChangeText={setCurrentPassword}
+                                    secureTextEntry
+                                />
+                            </View>
+                        )}
+
+                        {/* New password - for changePassword */}
+                        {mode === 'changePassword' && (
+                            <View style={styles.inputGroup}>
+                                <Text style={styles.inputLabel}>NEW PASSWORD</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    placeholder="••••••••"
+                                    placeholderTextColor="#6C6C70"
+                                    value={newPassword}
+                                    onChangeText={setNewPassword}
+                                    secureTextEntry
+                                />
+                            </View>
+                        )}
+
+                        {/* Confirm password - for signup, changePassword */}
+                        {(mode === 'signup' || mode === 'changePassword') && (
+                            <View style={styles.inputGroup}>
+                                <Text style={styles.inputLabel}>CONFIRM PASSWORD</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    placeholder="••••••••"
+                                    placeholderTextColor="#6C6C70"
+                                    value={confirmPassword}
+                                    onChangeText={setConfirmPassword}
+                                    secureTextEntry
+                                />
+                            </View>
+                        )}
+
+                        {/* Forgot password link */}
+                        {mode === 'signin' && (
+                            <TouchableOpacity onPress={() => setMode('forgot')} style={styles.forgotLink}>
+                                <Text style={styles.forgotText}>Forgot Password?</Text>
+                            </TouchableOpacity>
+                        )}
+
+                        {/* Submit button */}
+                        <TouchableOpacity
+                            style={[styles.submitButton, loading && styles.submitButtonDisabled]}
+                            onPress={handleSubmit}
+                            disabled={loading}
+                        >
+                            {loading ? (
+                                <ActivityIndicator color="#FFFFFF" />
+                            ) : (
+                                <Text style={styles.submitButtonText}>{content.button}</Text>
+                            )}
                         </TouchableOpacity>
-                    )}
-                    {mode === 'signup' && (
-                        <TouchableOpacity onPress={() => setMode('signin')}>
-                            <Text style={styles.toggleText}>
-                                Already have an account? <Text style={styles.toggleLink}>Sign in</Text>
-                            </Text>
-                        </TouchableOpacity>
-                    )}
-                </View>
+
+                        {/* Toggle between signin/signup */}
+                        {mode === 'signin' && (
+                            <TouchableOpacity onPress={() => { resetForm(); setMode('signup'); }} style={styles.toggleButton}>
+                                <Text style={styles.toggleText}>
+                                    Don't have an account? <Text style={styles.toggleLink}>Create one</Text>
+                                </Text>
+                            </TouchableOpacity>
+                        )}
+                        {mode === 'signup' && (
+                            <TouchableOpacity onPress={() => { resetForm(); setMode('signin'); }} style={styles.toggleButton}>
+                                <Text style={styles.toggleText}>
+                                    Already have an account? <Text style={styles.toggleLink}>Sign in</Text>
+                                </Text>
+                            </TouchableOpacity>
+                        )}
+                    </View>
+                </ScrollView>
             </KeyboardAvoidingView>
         </SafeAreaView>
     );
@@ -476,26 +430,29 @@ const styles = StyleSheet.create({
     keyboardView: {
         flex: 1,
     },
+    scrollView: {
+        flex: 1,
+    },
+    scrollContent: {
+        flexGrow: 1,
+        paddingHorizontal: 24,
+        paddingBottom: 40,
+    },
     header: {
-        flexDirection: 'row',
-        justifyContent: 'flex-end',
-        paddingHorizontal: 16,
-        paddingTop: 8,
+        height: 44,
+        justifyContent: 'center',
+        marginBottom: 8,
     },
     closeButton: {
         fontSize: 22,
         color: '#8E8E93',
-        padding: 8,
     },
     backButton: {
         fontSize: 17,
         color: '#0A84FF',
-        padding: 8,
     },
-    titleContainer: {
-        paddingHorizontal: 24,
-        paddingTop: 20,
-        paddingBottom: 32,
+    titleSection: {
+        marginBottom: 32,
     },
     title: {
         fontSize: 32,
@@ -506,11 +463,12 @@ const styles = StyleSheet.create({
     subtitle: {
         fontSize: 17,
         color: '#8E8E93',
+        lineHeight: 22,
     },
     form: {
-        paddingHorizontal: 24,
+        flex: 1,
     },
-    inputContainer: {
+    inputGroup: {
         marginBottom: 20,
     },
     inputLabel: {
@@ -518,7 +476,6 @@ const styles = StyleSheet.create({
         fontWeight: '600',
         color: '#8E8E93',
         marginBottom: 8,
-        textTransform: 'uppercase',
         letterSpacing: 0.5,
     },
     input: {
@@ -530,13 +487,13 @@ const styles = StyleSheet.create({
         borderWidth: 1,
         borderColor: '#2C2C2E',
     },
-    forgotButton: {
+    forgotLink: {
         alignSelf: 'flex-end',
-        marginBottom: 12,
         marginTop: -8,
+        marginBottom: 20,
     },
     forgotText: {
-        fontSize: 14,
+        fontSize: 15,
         color: '#0A84FF',
     },
     submitButton: {
@@ -544,7 +501,7 @@ const styles = StyleSheet.create({
         borderRadius: 12,
         padding: 16,
         alignItems: 'center',
-        marginTop: 12,
+        marginTop: 8,
     },
     submitButtonDisabled: {
         opacity: 0.6,
@@ -554,12 +511,9 @@ const styles = StyleSheet.create({
         fontWeight: '600',
         color: '#FFFFFF',
     },
-    toggleContainer: {
-        flex: 1,
-        justifyContent: 'flex-end',
+    toggleButton: {
+        marginTop: 24,
         alignItems: 'center',
-        paddingBottom: 32,
-        paddingHorizontal: 24,
     },
     toggleText: {
         fontSize: 15,
@@ -570,14 +524,10 @@ const styles = StyleSheet.create({
         fontWeight: '500',
     },
     // Profile styles
-    profileScroll: {
-        flex: 1,
-    },
-    profileContainer: {
+    profileHeader: {
         alignItems: 'center',
-        paddingTop: 20,
-        paddingHorizontal: 24,
-        paddingBottom: 40,
+        marginTop: 20,
+        marginBottom: 32,
     },
     avatar: {
         width: 80,
@@ -602,42 +552,38 @@ const styles = StyleSheet.create({
     profileSubtitle: {
         fontSize: 15,
         color: '#34C759',
-        marginBottom: 32,
     },
-    infoCard: {
-        width: '100%',
+    card: {
         backgroundColor: '#1C1C1E',
         borderRadius: 12,
         padding: 16,
         marginBottom: 16,
     },
-    infoRow: {
+    cardRow: {
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
         paddingVertical: 8,
     },
-    infoLabel: {
+    cardLabel: {
         fontSize: 15,
         color: '#8E8E93',
     },
-    infoValue: {
+    cardValue: {
         fontSize: 15,
         color: '#FFFFFF',
         fontWeight: '500',
     },
-    infoValueSmall: {
+    cardValueSmall: {
         fontSize: 13,
         color: '#8E8E93',
-        maxWidth: 150,
     },
-    separator: {
+    cardDivider: {
         height: 0.5,
         backgroundColor: '#3A3A3C',
         marginVertical: 8,
     },
     optionButton: {
-        width: '100%',
         backgroundColor: '#1C1C1E',
         borderRadius: 12,
         padding: 16,
@@ -650,7 +596,6 @@ const styles = StyleSheet.create({
         color: '#0A84FF',
     },
     signOutButton: {
-        width: '100%',
         backgroundColor: '#1C1C1E',
         borderRadius: 12,
         padding: 16,
@@ -660,6 +605,59 @@ const styles = StyleSheet.create({
         fontSize: 17,
         fontWeight: '500',
         color: '#FF3B30',
+    },
+    // Modal styles
+    modalOverlay: {
+        flex: 1,
+        backgroundColor: 'rgba(0, 0, 0, 0.7)',
+        justifyContent: 'flex-end',
+    },
+    modalContainer: {
+        backgroundColor: '#1C1C1E',
+        borderTopLeftRadius: 20,
+        borderTopRightRadius: 20,
+        paddingTop: 24,
+        paddingBottom: 40,
+        paddingHorizontal: 20,
+    },
+    modalTitle: {
+        fontSize: 20,
+        fontWeight: '600',
+        color: '#FFFFFF',
+        textAlign: 'center',
+        marginBottom: 8,
+    },
+    modalMessage: {
+        fontSize: 15,
+        color: '#8E8E93',
+        textAlign: 'center',
+        marginBottom: 24,
+    },
+    modalOption: {
+        backgroundColor: '#2C2C2E',
+        borderRadius: 12,
+        padding: 16,
+        alignItems: 'center',
+        marginBottom: 10,
+    },
+    modalOptionText: {
+        fontSize: 17,
+        fontWeight: '500',
+        color: '#0A84FF',
+    },
+    modalOptionDestructive: {
+        fontSize: 17,
+        fontWeight: '500',
+        color: '#FF3B30',
+    },
+    modalCancel: {
+        backgroundColor: '#3A3A3C',
+        marginTop: 8,
+    },
+    modalCancelText: {
+        fontSize: 17,
+        fontWeight: '600',
+        color: '#FFFFFF',
     },
 });
 
