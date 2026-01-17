@@ -52,4 +52,85 @@ export const UrgentAlarm = {
     isAvailable: (): boolean => {
         return Platform.OS === 'android' && UrgentAlarmModule != null;
     },
+
+    // ==================== Escalation Scheduling ====================
+
+    /**
+     * Schedule an escalation alarm at the given timestamp
+     * The alarm will fire even if the app is killed
+     */
+    scheduleEscalation: async (timestamp: number, reminderId: string, reminderTitle: string): Promise<boolean> => {
+        if (Platform.OS !== 'android') {
+            console.log('[UrgentAlarm] Escalation scheduling not available on iOS');
+            return false;
+        }
+
+        try {
+            await UrgentAlarmModule.scheduleEscalation(timestamp, reminderId, reminderTitle);
+            console.log(`[UrgentAlarm] Escalation scheduled for ${new Date(timestamp).toLocaleString()}`);
+            return true;
+        } catch (error) {
+            console.error('[UrgentAlarm] Failed to schedule escalation:', error);
+            return false;
+        }
+    },
+
+    /**
+     * Cancel a scheduled escalation alarm
+     * CRITICAL: Call this when user interacts with notification to prevent ghost alarms
+     */
+    cancelEscalation: async (reminderId: string): Promise<boolean> => {
+        if (Platform.OS !== 'android') {
+            return true; // No-op on iOS
+        }
+
+        try {
+            await UrgentAlarmModule.cancelEscalation(reminderId);
+            console.log(`[UrgentAlarm] Escalation cancelled for ${reminderId}`);
+            return true;
+        } catch (error) {
+            console.error('[UrgentAlarm] Failed to cancel escalation:', error);
+            return false;
+        }
+    },
+
+    // ==================== Done State Management ====================
+
+    /**
+     * Mark a reminder as done in native storage (prevents ghost alarms)
+     * Call this when user completes or dismisses a reminder
+     */
+    markReminderDone: async (reminderId: string): Promise<boolean> => {
+        if (Platform.OS !== 'android') {
+            return true; // No-op on iOS
+        }
+
+        try {
+            await UrgentAlarmModule.markReminderDone(reminderId);
+            console.log(`[UrgentAlarm] Marked ${reminderId} as done`);
+            return true;
+        } catch (error) {
+            console.error('[UrgentAlarm] Failed to mark reminder done:', error);
+            return false;
+        }
+    },
+
+    /**
+     * Clear the done flag for a reminder
+     * Call this when rescheduling a snoozed reminder
+     */
+    clearReminderDone: async (reminderId: string): Promise<boolean> => {
+        if (Platform.OS !== 'android') {
+            return true; // No-op on iOS
+        }
+
+        try {
+            await UrgentAlarmModule.clearReminderDone(reminderId);
+            console.log(`[UrgentAlarm] Cleared done flag for ${reminderId}`);
+            return true;
+        } catch (error) {
+            console.error('[UrgentAlarm] Failed to clear reminder done:', error);
+            return false;
+        }
+    },
 };

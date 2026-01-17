@@ -1,18 +1,20 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { NavigationContainer, NavigationContainerRef } from '@react-navigation/native';
-import { createNativeStackNavigator } from '@react-navigation/native-stack'
-    ;
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import * as Notifications from 'expo-notifications';
 import HomeScreen from '../screens/HomeScreen';
 import AddReminderScreen from '../screens/AddReminderScreen';
 import AuthScreen from '../screens/AuthScreen';
 import OnboardingScreen from '../screens/OnboardingScreen';
 import UrgentAlarmScreen from '../screens/UrgentAlarmScreen';
+import PermissionsScreen from '../screens/PermissionsScreen';
 import { useReminders } from '../context/ReminderContext';
 import { StorageService } from '../services/storage';
+import { PermissionService } from '../services/PermissionService';
 import { ActivityIndicator, View, StyleSheet } from 'react-native';
 
 export type RootStackParamList = {
+    Permissions: undefined;
     Home: undefined;
     AddReminder: undefined;
     Auth: undefined;
@@ -32,20 +34,37 @@ interface AppNavigatorProps {
 export default function AppNavigator({ initialAlarmProps }: AppNavigatorProps) {
     const { user } = useReminders();
     const [hasSeenOnboarding, setHasSeenOnboarding] = useState<boolean | null>(null);
+    const [hasAllPermissions, setHasAllPermissions] = useState<boolean | null>(null);
     const previousUserRef = useRef(user);
     const navigationRef = useRef<NavigationContainerRef<RootStackParamList>>(null);
     const [isReady, setIsReady] = useState(false);
     const [hasHandledInitialAlarm, setHasHandledInitialAlarm] = useState(false);
 
-    // Check onboarding status on mount
+    // Check onboarding and permission status on mount
     useEffect(() => {
         const init = async () => {
-            const seen = await StorageService.hasSeenOnboarding();
+            const [seen, permissions] = await Promise.all([
+                StorageService.hasSeenOnboarding(),
+                PermissionService.hasAllCriticalPermissions(),
+            ]);
             setHasSeenOnboarding(seen);
+            setHasAllPermissions(permissions);
             setIsReady(true);
         };
         init();
     }, []);
+
+    // Handler for when all permissions are granted
+    const handlePermissionsGranted = useCallback(() => {
+        setHasAllPermissions(true);
+        if (navigationRef.current) {
+            // After permissions, go to Auth (onboarding already seen)
+            navigationRef.current.reset({
+                index: 0,
+                routes: [{ name: user ? 'Home' : 'Auth' }],
+            });
+        }
+    }, [user]);
 
     // Handle initial alarm props from native activity
     useEffect(() => {
@@ -115,20 +134,21 @@ export default function AppNavigator({ initialAlarmProps }: AppNavigatorProps) {
         return () => subscription.remove();
     }, [user]);
 
-    // Handle onboarding completion
+    // Handle onboarding completion - go to Permissions next
     const handleOnboardingFinish = async () => {
         await StorageService.setHasSeenOnboarding(true);
         setHasSeenOnboarding(true);
         if (navigationRef.current) {
+            // After onboarding, go to Permissions screen
             navigationRef.current.reset({
                 index: 0,
-                routes: [{ name: 'Auth' }],
+                routes: [{ name: 'Permissions' }],
             });
         }
     };
 
-    // Show loading while checking onboarding
-    if (!isReady || hasSeenOnboarding === null) {
+    // Show loading while checking onboarding and permissions
+    if (!isReady || hasSeenOnboarding === null || hasAllPermissions === null) {
         return (
             <View style={styles.loadingContainer}>
                 <ActivityIndicator size="large" color="#0A84FF" />
@@ -136,11 +156,12 @@ export default function AppNavigator({ initialAlarmProps }: AppNavigatorProps) {
         );
     }
 
-    // Determine initial route
+    // Determine initial route: Onboarding → Permissions → Auth → Home
     const getInitialRoute = (): keyof RootStackParamList => {
-        if (!hasSeenOnboarding) return 'Onboarding';
-        if (!user) return 'Auth';
-        return 'Home';
+        if (!hasSeenOnboarding) return 'Onboarding';  // First: Education
+        if (!hasAllPermissions) return 'Permissions'; // Second: Permissions
+        if (!user) return 'Auth';                     // Third: Login/Signup
+        return 'Home';                                // Finally: App
     };
 
     return (
@@ -152,6 +173,11 @@ export default function AppNavigator({ initialAlarmProps }: AppNavigatorProps) {
                     contentStyle: { backgroundColor: '#000000' },
                 }}
             >
+                {/* Permissions */}
+                <Stack.Screen name="Permissions">
+                    {() => <PermissionsScreen onAllPermissionsGranted={handlePermissionsGranted} />}
+                </Stack.Screen>
+
                 {/* Onboarding */}
                 <Stack.Screen name="Onboarding">
                     {() => <OnboardingScreen onFinish={handleOnboardingFinish} />}
