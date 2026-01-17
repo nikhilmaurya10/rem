@@ -361,12 +361,46 @@ export const NotificationService = {
     },
 
     // Re-schedule everything (expensive, but useful for sync)
+    // Also handles native alarm cleanup for urgent reminders
     syncNotifications: async (reminders: Reminder[]) => {
+        // 1. Cancel all scheduled JS notifications
         await Notifications.cancelAllScheduledNotificationsAsync();
+
+        // 2. For Android, clean up native alarms for completed/past reminders
+        if (Platform.OS === 'android') {
+            const { UrgentAlarm } = require('./urgentAlarm');
+            const now = new Date();
+
+            for (const r of reminders) {
+                const dueDate = r.snoozedUntil ? r.snoozedUntil.toDate() : r.dueDate.toDate();
+                const isPast = dueDate <= now;
+
+                // Cancel and mark done for completed or past non-urgent reminders
+                if (r.isCompleted || (isPast && !r.snoozedUntil)) {
+                    try {
+                        await UrgentAlarm.cancelEscalation(r.id);
+                        await UrgentAlarm.markReminderDone(r.id);
+                    } catch (error) {
+                        console.warn('[Notification] Failed to cleanup native alarm:', r.id, error);
+                    }
+                } else {
+                    // Clear done flag for active reminders (in case they were snoozed)
+                    try {
+                        await UrgentAlarm.clearReminderDone(r.id);
+                    } catch (error) {
+                        // Ignore - might not exist
+                    }
+                }
+            }
+        }
+
+        // 3. Reschedule all active reminders (scheduleReminder handles native alarms for urgent)
         for (const r of reminders) {
             if (!r.isCompleted) {
                 await NotificationService.scheduleReminder(r);
             }
         }
+
+        console.log(`[Notification] Synced ${reminders.length} reminders`);
     }
 };
