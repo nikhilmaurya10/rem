@@ -53,6 +53,24 @@ export const UrgentAlarm = {
         return Platform.OS === 'android' && UrgentAlarmModule != null;
     },
 
+    /**
+     * Finish the alarm activity (close the full-screen alarm)
+     */
+    finishAlarmActivity: async (): Promise<boolean> => {
+        if (Platform.OS !== 'android') {
+            return false;
+        }
+
+        try {
+            await UrgentAlarmModule.finishAlarmActivity();
+            console.log('[UrgentAlarm] Alarm activity finished');
+            return true;
+        } catch (error) {
+            console.error('[UrgentAlarm] Failed to finish alarm activity:', error);
+            return false;
+        }
+    },
+
     // ==================== Escalation Scheduling ====================
 
     /**
@@ -130,6 +148,61 @@ export const UrgentAlarm = {
             return true;
         } catch (error) {
             console.error('[UrgentAlarm] Failed to clear reminder done:', error);
+            return false;
+        }
+    },
+
+    // ==================== Overlay Permission ====================
+
+    /**
+     * Check if app can draw overlays (required for alarm over other apps)
+     */
+    canDrawOverlays: async (): Promise<boolean> => {
+        if (Platform.OS !== 'android') {
+            return true; // iOS doesn't need this
+        }
+
+        try {
+            return await UrgentAlarmModule.canDrawOverlays();
+        } catch (error) {
+            console.error('[UrgentAlarm] Failed to check overlay permission:', error);
+            return false;
+        }
+    },
+
+    /**
+     * Open overlay permission settings
+     */
+    openOverlaySettings: async (): Promise<boolean> => {
+        if (Platform.OS !== 'android') {
+            return false;
+        }
+
+        try {
+            await UrgentAlarmModule.openOverlaySettings();
+            return true;
+        } catch (error) {
+            console.error('[UrgentAlarm] Failed to open overlay settings:', error);
+            return false;
+        }
+    },
+
+    // ==================== Notification Management ====================
+
+    /**
+     * Cancel the alarm notification (stops sound/vibration)
+     */
+    cancelAlarmNotification: async (): Promise<boolean> => {
+        if (Platform.OS !== 'android') {
+            return true;
+        }
+
+        try {
+            await UrgentAlarmModule.cancelAlarmNotification();
+            console.log('[UrgentAlarm] Alarm notification cancelled');
+            return true;
+        } catch (error) {
+            console.error('[UrgentAlarm] Failed to cancel alarm notification:', error);
             return false;
         }
     },

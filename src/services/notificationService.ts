@@ -193,6 +193,21 @@ export const NotificationService = {
             : undefined;
 
         try {
+            // For urgent reminders on Android, schedule native alarm to show immediately
+            // This opens the full-screen alarm activity at the scheduled time
+            if (isUrgent && Platform.OS === 'android') {
+                const { UrgentAlarm } = require('./urgentAlarm');
+                if (UrgentAlarm.isAvailable()) {
+                    await UrgentAlarm.scheduleEscalation(
+                        activeDate.getTime(),
+                        reminder.id,
+                        reminder.title
+                    );
+                    console.log(`[Notification] Native alarm scheduled for: ${reminder.title}`);
+                }
+            }
+
+            // Also schedule a notification (as backup and for display in notification shade)
             await Notifications.scheduleNotificationAsync({
                 content: {
                     title: isUrgent ? `🚨 URGENT: ${reminder.title}` : reminder.title,
@@ -204,6 +219,7 @@ export const NotificationService = {
                         reminderId: reminder.id,
                         userId: reminder.userId,
                         urgency: reminder.urgency || 'normal',
+                        isUrgentAlarm: isUrgent, // Flag for notification click handling
                     },
                     sound: true,
                     priority: isUrgent ? Notifications.AndroidNotificationPriority.MAX : undefined,
@@ -216,23 +232,44 @@ export const NotificationService = {
                 identifier: reminder.id,
             });
             console.log(`[Notification] Successfully scheduled: ${reminder.title}`);
-
-            // For urgent reminders, also schedule the follow-up alarm
-            if (isUrgent) {
-                await NotificationService.scheduleUrgentFollowUp(reminder, activeDate);
-            }
         } catch (error) {
             console.error(`[Notification] Failed to schedule: ${reminder.title}`, error);
         }
     },
 
     // Schedule urgent follow-up alarm (60 seconds after initial notification)
+    // Uses native AlarmManager to ensure alarm fires even if app is killed
     scheduleUrgentFollowUp: async (reminder: Reminder, initialTime: Date) => {
         const alarmTime = new Date(initialTime.getTime() + 60 * 1000); // 1 minute later
         const now = new Date();
 
         if (alarmTime <= now) return;
 
+        // Import UrgentAlarm dynamically to avoid circular dependency
+        const { UrgentAlarm } = require('./urgentAlarm');
+
+        if (Platform.OS === 'android' && UrgentAlarm.isAvailable()) {
+            // Use native AlarmManager for reliable alarm delivery
+            try {
+                await UrgentAlarm.scheduleEscalation(
+                    alarmTime.getTime(),
+                    reminder.id,
+                    reminder.title
+                );
+                console.log(`[Notification] Native escalation scheduled for ${alarmTime.toLocaleString()}`);
+            } catch (error) {
+                console.error(`[Notification] Failed to schedule native escalation`, error);
+                // Fallback to JS notification
+                await NotificationService.scheduleJsUrgentFollowUp(reminder, alarmTime);
+            }
+        } else {
+            // iOS or native not available - use JS notification
+            await NotificationService.scheduleJsUrgentFollowUp(reminder, alarmTime);
+        }
+    },
+
+    // JS-based fallback for urgent follow-up (iOS or fallback)
+    scheduleJsUrgentFollowUp: async (reminder: Reminder, alarmTime: Date) => {
         try {
             await Notifications.scheduleNotificationAsync({
                 content: {
@@ -254,9 +291,9 @@ export const NotificationService = {
                 },
                 identifier: reminder.id + URGENT_ALARM_SUFFIX,
             });
-            console.log(`[Notification] Urgent follow-up scheduled for ${alarmTime.toLocaleString()}`);
+            console.log(`[Notification] JS urgent follow-up scheduled for ${alarmTime.toLocaleString()}`);
         } catch (error) {
-            console.error(`[Notification] Failed to schedule urgent follow-up`, error);
+            console.error(`[Notification] Failed to schedule JS urgent follow-up`, error);
         }
     },
 
@@ -302,11 +339,24 @@ export const NotificationService = {
     cancelReminder: async (reminderId: string) => {
         await Notifications.cancelScheduledNotificationAsync(reminderId);
         await NotificationService.cancelCountdownNotification(reminderId);
+
         // Also cancel urgent follow-up if exists
         try {
             await Notifications.cancelScheduledNotificationAsync(reminderId + URGENT_ALARM_SUFFIX);
         } catch (error) {
             // Ignore
+        }
+
+        // Cancel native escalation alarm (Android only)
+        if (Platform.OS === 'android') {
+            const { UrgentAlarm } = require('./urgentAlarm');
+            try {
+                await UrgentAlarm.cancelEscalation(reminderId);
+                await UrgentAlarm.markReminderDone(reminderId);
+                console.log(`[Notification] Cancelled native escalation for ${reminderId}`);
+            } catch (error) {
+                // Ignore - native module may not be available
+            }
         }
     },
 

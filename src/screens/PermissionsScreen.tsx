@@ -71,6 +71,7 @@ const PermissionsScreen: React.FC<PermissionsScreenProps> = ({ onAllPermissionsG
         notifications: false,
         exactAlarms: true, // Default to true (pre-Android 12 doesn't need this)
         batteryOptimization: true, // Optional, default to true
+        overlay: true, // Default to true (will be checked)
     });
     const [isChecking, setIsChecking] = useState(true);
 
@@ -116,10 +117,15 @@ const PermissionsScreen: React.FC<PermissionsScreenProps> = ({ onAllPermissionsG
         // Will re-check when app comes back to foreground
     };
 
-    // All permissions must be granted (including battery optimization for reliable alarms)
+    const handleOverlayPermission = async () => {
+        await PermissionService.openOverlaySettings();
+        // Will re-check when app comes back to foreground
+    };
+
+    // All critical permissions must be granted (overlay is required for lock screen alarms)
     const allPermissionsGranted = Platform.OS === 'ios'
         ? permissions.notifications
-        : permissions.notifications && permissions.exactAlarms && permissions.batteryOptimization;
+        : permissions.notifications && permissions.exactAlarms && permissions.overlay && permissions.batteryOptimization;
 
     return (
         <SafeAreaView style={styles.container}>
@@ -146,6 +152,14 @@ const PermissionsScreen: React.FC<PermissionsScreenProps> = ({ onAllPermissionsG
                         description="Required to trigger alarms at exact times"
                         isGranted={permissions.exactAlarms}
                         onRequest={handleExactAlarmPermission}
+                        platform="android"
+                    />
+
+                    <PermissionItem
+                        title="Display Over Other Apps"
+                        description="Required to show alarms on lock screen"
+                        isGranted={permissions.overlay}
+                        onRequest={handleOverlayPermission}
                         platform="android"
                     />
 

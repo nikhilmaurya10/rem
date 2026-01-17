@@ -1,8 +1,10 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { Platform } from 'react-native';
 import { Reminder } from '../types';
 import { ReminderService } from '../services/reminderService';
 import { observeAuthState } from '../services/firebase';
 import { NotificationActions, NotificationService, getProgressiveSnoozeDuration } from '../services/notificationService';
+import { UrgentAlarm } from '../services/urgentAlarm';
 import * as Notifications from 'expo-notifications';
 import firestore from '@react-native-firebase/firestore';
 import { calculateNextDueDate } from '../utils/recurrence';
@@ -74,13 +76,16 @@ export const ReminderProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             const data = response.notification.request.content.data as {
                 reminderId?: string;
                 userId?: string;
+                urgency?: string;
                 isUrgentAlarm?: boolean;
                 isCountdown?: boolean;
             };
             const reminderId = data?.reminderId;
 
             if (!reminderId) {
-                console.warn('Notification missing reminderId');
+                // Native alarm notifications don't have reminderId in the same format
+                // This is expected for alarm notifications, so just silently return
+                console.log('[ReminderContext] Notification without reminderId, skipping');
                 return;
             }
 
@@ -90,9 +95,41 @@ export const ReminderProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 return;
             }
 
+            // Check if this is an urgent reminder - if user tapped the notification, show alarm screen
+            const isUrgentReminder = data?.urgency === 'urgent' || data?.isUrgentAlarm;
+            const isTapAction = actionId === Notifications.DEFAULT_ACTION_IDENTIFIER;
+
+            if (isUrgentReminder && isTapAction && Platform.OS === 'android') {
+                // User tapped on urgent notification - show the alarm screen
+                console.log('[Notification] Urgent notification tapped, showing alarm screen');
+                try {
+                    const doc = await firestore().collection('users').doc(currentUser.uid).collection('reminders').doc(reminderId).get();
+                    if (doc.exists()) {
+                        const reminderData = doc.data();
+                        const reminderTitle = reminderData?.title || 'Urgent Reminder';
+                        await UrgentAlarm.showNativeAlarm(reminderId, reminderTitle);
+                    }
+                } catch (error) {
+                    console.error('[Notification] Failed to show alarm screen:', error);
+                }
+                return; // Don't cancel alarm or dismiss - let the alarm screen handle it
+            }
+
+            // For non-urgent notifications or action buttons, proceed with normal handling
             // Always dismiss the notification first
             await NotificationService.dismissAllForReminder(reminderId);
             console.log('[Notification] Dismissed notification for:', reminderId);
+
+            // Cancel native escalation and mark as done to prevent ghost alarms (Android)
+            if (Platform.OS === 'android') {
+                try {
+                    await UrgentAlarm.cancelEscalation(reminderId);
+                    await UrgentAlarm.markReminderDone(reminderId);
+                    console.log('[Notification] Cancelled native escalation for:', reminderId);
+                } catch (error) {
+                    console.warn('[Notification] Failed to cancel native escalation:', error);
+                }
+            }
 
             if (actionId === NotificationActions.COMPLETE) {
                 // Fetch latest reminder state to check recurrence

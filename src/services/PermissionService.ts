@@ -7,6 +7,7 @@ export interface PermissionStatus {
     notifications: boolean;
     exactAlarms: boolean;      // Android 12+ only
     batteryOptimization: boolean;  // Android only
+    overlay: boolean;          // Android only - Display over other apps
 }
 
 /**
@@ -20,16 +21,18 @@ export const PermissionService = {
      * Check all required permissions
      */
     checkAllPermissions: async (): Promise<PermissionStatus> => {
-        const [notifications, exactAlarms, batteryOptimization] = await Promise.all([
+        const [notifications, exactAlarms, batteryOptimization, overlay] = await Promise.all([
             PermissionService.checkNotificationPermission(),
             PermissionService.checkExactAlarmPermission(),
             PermissionService.checkBatteryOptimization(),
+            PermissionService.checkOverlayPermission(),
         ]);
 
         return {
             notifications,
             exactAlarms,
             batteryOptimization,
+            overlay,
         };
     },
 
@@ -44,9 +47,9 @@ export const PermissionService = {
             return status.notifications;
         }
 
-        // On Android, we need notifications and exact alarms
+        // On Android, we need notifications, exact alarms, and overlay
         // Battery optimization is recommended but not blocking
-        return status.notifications && status.exactAlarms;
+        return status.notifications && status.exactAlarms && status.overlay;
     },
 
     // ==================== Notification Permission ====================
@@ -139,6 +142,43 @@ export const PermissionService = {
         }
     },
 
+    // ==================== Overlay Permission (Android) ====================
+
+    /**
+     * Check if app can draw overlays (display over other apps)
+     * Required for showing alarm on lock screen
+     * Always returns true on iOS
+     */
+    checkOverlayPermission: async (): Promise<boolean> => {
+        if (Platform.OS !== 'android') {
+            return true;
+        }
+
+        try {
+            return await UrgentAlarmModule.canDrawOverlays();
+        } catch (error) {
+            console.error('[PermissionService] Error checking overlay permission:', error);
+            return true; // Assume granted on error
+        }
+    },
+
+    /**
+     * Open overlay permission settings
+     * Only works on Android
+     */
+    openOverlaySettings: async (): Promise<boolean> => {
+        if (Platform.OS !== 'android') {
+            return false;
+        }
+
+        try {
+            return await UrgentAlarmModule.openOverlaySettings();
+        } catch (error) {
+            console.error('[PermissionService] Error opening overlay settings:', error);
+            return false;
+        }
+    },
+
     // ==================== Utility ====================
 
     /**
@@ -159,6 +199,9 @@ export const PermissionService = {
         }
         if (!status.exactAlarms && Platform.OS === 'android') {
             issues.push('Exact alarms not allowed');
+        }
+        if (!status.overlay && Platform.OS === 'android') {
+            issues.push('Display over other apps not allowed');
         }
         if (!status.batteryOptimization && Platform.OS === 'android') {
             issues.push('Battery optimization enabled (may delay alarms)');
